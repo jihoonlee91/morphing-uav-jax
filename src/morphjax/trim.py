@@ -3,6 +3,11 @@
 Replaces Simulink ``trim``/``linmod`` from the original MATLAB workflow:
 the trim is a damped Newton solve on exact Jacobians, and the linear model is
 ``jax.jacfwd`` of the wind-axis dynamics at the trim point.
+
+The trim is differentiable with respect to the flight condition and the model
+by the implicit function theorem (``jax.lax.custom_root``): derivatives are
+those of the exact root, not of the Newton iterations, so ``jax.grad`` through
+:func:`trim` costs one linear solve instead of backpropagating 40 iterations.
 """
 
 from __future__ import annotations
@@ -23,10 +28,12 @@ _SCALE_R = jnp.array([1.0, 0.1, 0.1, 1.0, 1.0, 1.0, 1.0])
 
 
 class TrimPoint(NamedTuple):
-    xw: jnp.ndarray  # wind-axis state
-    cmd: jnp.ndarray  # actuator commands
+    """A trimmed flight condition."""
+
+    xw: jnp.ndarray  # wind-axis state (18)
+    cmd: jnp.ndarray  # actuator commands (6) that hold it
     residual: jnp.ndarray  # max |scaled residual|
-    converged: jnp.ndarray
+    converged: jnp.ndarray  # residual < 1e-8
 
 
 def _assemble(z, airspeed_fps, h, eta_s):
@@ -49,16 +56,8 @@ def _residual(plant: Plant, z, airspeed_fps, h, eta_s):
     return r / _SCALE_R
 
 
-@partial(jax.jit, static_argnames=("iters",))
-def trim(plant: Plant, airspeed_kt, h, eta_s, iters: int = 40) -> TrimPoint:
-    """Trim for straight, level, wings-level flight at ``(V [kt], h [ft], eta_s [%])``.
-
-    With the wings held level, the small lateral asymmetry of the airframe
-    (CG offset, table asymmetry) is absorbed by sideslip, aileron and rudder.
-    """
-    v = airspeed_kt * KT_TO_FPS
-    res = partial(_residual, plant, airspeed_fps=v, h=h, eta_s=eta_s)
-    z0 = jnp.array([0.08, 0.0, 0.08, 0.0, 0.0, 0.0, 50.0])
+def _newton(res, z0, iters: int):
+    """Damped Gauss-Newton iterations on the scaled unknowns."""
 
     def step(z, _):
         y = z / _SCALE_Z
@@ -71,6 +70,37 @@ def trim(plant: Plant, airspeed_kt, h, eta_s, iters: int = 40) -> TrimPoint:
         return (y + dy) * _SCALE_Z, None
 
     z, _ = jax.lax.scan(step, z0, None, length=iters)
+    return z
+
+
+def _tangent_solve(g, y):
+    # g is the (linear) Jacobian-vector product of the residual at the root.
+    return jnp.linalg.solve(jax.jacfwd(g)(y), y)
+
+
+@partial(jax.jit, static_argnames=("iters",))
+def trim(plant: Plant, airspeed_kt, h, eta_s, iters: int = 40) -> TrimPoint:
+    """Trim for straight, level, wings-level flight at ``(V [kt], h [ft], eta_s [%])``.
+
+    With the wings held level, the small lateral asymmetry of the airframe
+    (CG offset, table asymmetry) is absorbed by sideslip, aileron and rudder.
+
+    Args:
+        plant: aircraft model.
+        airspeed_kt: true airspeed, knots.
+        h: altitude, ft.
+        eta_s: symmetric span variation, percent (-25 = both tips retracted).
+        iters: Newton iterations (static).
+
+    Returns:
+        The trim point. Check ``converged`` (or ``residual``) before using it;
+        the solve is jitted and does not raise. Differentiable in every
+        argument except ``iters`` (implicit function theorem).
+    """
+    v = airspeed_kt * KT_TO_FPS
+    res = partial(_residual, plant, airspeed_fps=v, h=h, eta_s=eta_s)
+    z0 = jnp.array([0.08, 0.0, 0.08, 0.0, 0.0, 0.0, 50.0])
+    z = jax.lax.custom_root(res, z0, partial(_newton, iters=iters), _tangent_solve)
     err = jnp.max(jnp.abs(res(z)))
     xw, cmd = _assemble(z, v, h, eta_s)
     return TrimPoint(xw, cmd, err, err < 1e-8)
@@ -78,16 +108,26 @@ def trim(plant: Plant, airspeed_kt, h, eta_s, iters: int = 40) -> TrimPoint:
 
 @jax.jit
 def linearize(plant: Plant, xw: jnp.ndarray, cmd: jnp.ndarray):
-    """Continuous-time ``(A, B)`` of the wind-axis model at ``(xw, cmd)``."""
+    """Continuous-time ``(A, B)`` of the wind-axis model at ``(xw, cmd)``.
+
+    ``A`` is 18 x 18 and ``B`` is 18 x 6, both exact (``jax.jacfwd``). Trim
+    sits on table breakpoints, where the piecewise-linear tables have one-sided
+    slopes; the Jacobian is the slope on the positive side, as in Simulink.
+    """
     A = jax.jacfwd(lambda s: wind_derivative(plant, s, cmd))(xw)
     B = jax.jacfwd(lambda c: wind_derivative(plant, xw, c))(cmd)
     return A, B
 
 
 def synthetic_to_true(v_syn_kt, h, v0: float = 100.0, h0: float = 30000.0):
-    """Invert the synthetic airspeed of Eq. (48): ``V_S = V0 - h0/(h0-h) (V0 - V_T)``."""
+    """True airspeed (kt) from the synthetic airspeed of Eq. (48).
+
+    Eq. (48) is ``V_S = V0 - h0/(h0-h) (V0 - V_T)``; scheduling on ``V_S``
+    straightens the flight envelope in the ``(V, h)`` plane.
+    """
     return v0 - (h0 - h) / h0 * (v0 - v_syn_kt)
 
 
 def true_to_synthetic(v_true_kt, h, v0: float = 100.0, h0: float = 30000.0):
+    """Synthetic airspeed (kt) of Eq. (48); inverse of :func:`synthetic_to_true`."""
     return v0 - h0 / (h0 - h) * (v0 - v_true_kt)
