@@ -26,7 +26,44 @@ noise, command delay, and actuator failure.
 
 ![Stress tests](results/figures/stress_tests.png)
 
-## Use it as a library
+**Contents:** [Installation](#installation) · [Quickstart](#quickstart) ·
+[Results](#results) · [Linear audit](#linear-audit-of-every-controller) ·
+[Reproduce](#reproduce) · [Testing](#testing) · [Citation](#citation)
+
+## Installation
+
+Python 3.11 or newer. Everything runs on a CPU; no GPU is needed.
+
+```bash
+git clone https://github.com/jihoonlee91/morphing-uav-jax.git
+cd morphing-uav-jax
+uv sync                # with uv (https://docs.astral.sh/uv/): exact, locked versions
+# or: pip install -e .  (dependencies: jax, numpy, scipy, optax, cvxpy, matplotlib)
+```
+
+The NASA aerodynamic tables (1.1 MB) are downloaded on first use into
+`~/.cache/morphing-uav-jax` (set `MORPHJAX_DATA` to use another directory) and checked
+against a pinned SHA-256 digest. Importing `morphjax` turns on JAX double precision
+(`jax_enable_x64`), which the trim and the LMI synthesis rely on.
+
+## Quickstart
+
+```bash
+uv run python examples/quickstart.py   # under a minute on a CPU, mostly JIT compilation
+```
+
+[`examples/quickstart.py`](examples/quickstart.py) trims and linearizes the aircraft,
+builds a gain-scheduled LQR on the 63-point design grid, flies a 15 s scenario under fast
+morphing, and differentiates the trim with respect to wing span. It prints (then the elapsed time):
+
+```text
+trim: alpha 4.48 deg, residual 2.9e-15
+open-loop lateral poles: [-7.86+0.j   -0.95+6.84j -0.95-6.84j -0.03+0.j  ]
+roll-tracking RMS error 0.96 deg, lost control: False
+d(alpha_trim)/d(eta_s) = -0.0426 deg per % span
+```
+
+### Use it as a library
 
 <!-- snippet:start -->
 ```python
@@ -47,9 +84,21 @@ print(float(tp.residual), A.shape, bool(traj.failed.any()))
 ```
 <!-- snippet:end -->
 
-Everything is differentiable end to end: for example, `jax.grad` of the trimmed angle of attack
-with respect to wing span ([`examples/quickstart.py`](examples/quickstart.py)). A test runs this
-snippet, so it cannot drift from the code.
+`pipeline.build()` also synthesizes the LPV design (an LMI solve), so it takes a little longer
+than the quickstart. Everything is differentiable end to end: for example, `jax.grad` of the
+trimmed angle of attack with respect to wing span, which `trim` provides by implicit
+differentiation of the Newton solve. A test runs this snippet, so it cannot drift from the code.
+
+The main entry points:
+
+| | |
+|---|---|
+| `dynamics.state_derivative`, `dynamics.rk4_step` | Nonlinear 6-DOF model (18 states, 6 commands) and its integrator |
+| `trim.trim`, `trim.linearize` | Trim at `(airspeed kt, altitude ft, span %)` and exact `(A, B)` |
+| `design.build_grid`, `design.lateral_gains_*` | Design grid and LQR / LPV synthesis |
+| `control.lateral_law`, `sim.rollout` | Runtime control law and a jitted closed-loop simulation |
+| `rl.train`, `diffsim.train` | PPO and gradient-through-the-simulator training |
+| `verify.check_designs`, `safety.project` | Linear audit and the Lyapunov projection of learned residuals |
 
 ## Results
 
@@ -203,11 +252,11 @@ CPU only (20 logical cores, JAX 0.12), timed after compilation ([`results/benchm
 | | |
 |---|---|
 | **Aircraft model** ([`aero.py`](src/morphjax/aero.py), [`airframe.py`](src/morphjax/airframe.py), [`dynamics.py`](src/morphjax/dynamics.py)) | 6-DOF rigid body with the NASA GTM-T2 aerodynamic tables: basic airframe, elevator, ailerons, mirrored rudder, and rate damping with Kalviste rotary-balance blending. Adds the paper's span-morphing mass and aerodynamic model, first-order actuators (5 Hz surfaces, 0.5 Hz morphing), and an engine map. |
-| **Trim and linearization** ([`trim.py`](src/morphjax/trim.py)) | Damped Newton trim on exact autodiff Jacobians (residual about 1e-15) and `jax.jacfwd` linear models, replacing Simulink `trim`/`linmod`. |
+| **Trim and linearization** ([`trim.py`](src/morphjax/trim.py)) | Damped Newton trim on exact autodiff Jacobians (residual about 1e-15), differentiable by the implicit function theorem, and `jax.jacfwd` linear models, replacing Simulink `trim`/`linmod`. |
 | **Model-based control** ([`design.py`](src/morphjax/design.py), [`control.py`](src/morphjax/control.py)) | LQR, fixed and gain-scheduled, tuned on the learners' reward under a delay-margin requirement. Guaranteed-cost LPV state feedback with a common Lyapunov matrix, solved as LMIs with CVXPY/Clarabel and re-verified after the solve. |
 | **Learning** ([`rl.py`](src/morphjax/rl.py), [`diffsim.py`](src/morphjax/diffsim.py), [`safety.py`](src/morphjax/safety.py)) | PPO from scratch in JAX (no RL library) and gradient-based policy optimization through the simulator. Both use the same network and interface. Residual policies on top of the LPV law, with an optional Lyapunov projection. |
 | **Evaluation and audit** ([`evaluation.py`](src/morphjax/evaluation.py), [`verify.py`](src/morphjax/verify.py)) | Paired scenarios, bootstrap intervals, stress sweeps, and an actuator-activity metric, so chattering cannot hide behind a good RMS error. Linear checks of every controller, including linearized policies. |
-| **Tests** ([`tests/`](tests)) | Interpolation against SciPy, and mass properties against numbers in the paper. Jacobians and the simulator gradient against finite differences. Closed-loop stability at every design point, the LMI certificate, determinism, GAE, and this README's snippet. CI runs the tests on Python 3.11 and 3.13, plus ruff, pyright, and an evaluation smoke test. |
+| **Tests** ([`tests/`](tests)) | See [Testing](#testing). CI runs the tests on Python 3.11 and 3.13, plus ruff, pyright, the quickstart, and an evaluation smoke test. |
 
 ## Reproduce
 
@@ -217,7 +266,7 @@ checked against a SHA-256 digest; it is not redistributed here.
 
 ```bash
 uv sync
-uv run pytest                                          # ~2 min
+uv run pytest                                          # a few minutes
 uv run python scripts/tune_lqr.py                      # ~10 min -> results/lqr_weights.json
 uv run python scripts/train_policy.py --method ppo --variant nominal --seed 0      # ~10 min
 uv run python scripts/train_policy.py --method diffsim --variant dr --seed 0       # ~8 min
@@ -233,6 +282,31 @@ committed, so `evaluate.py` reproduces every number without retraining. Methods 
 training); variants are `nominal` and `dr`, and seeds are 0–2. `verify_designs.py` writes the
 linear audit and the sampled Lyapunov-decrease check of the projected residuals.
 `scripts/make_figures.py` redraws the figures (PNG and PDF) from `results/`.
+
+## Testing
+
+```bash
+uv run pytest            # the whole suite, a few minutes on a laptop CPU
+uv run ruff check . && uv run ruff format --check . && uv run pyright
+```
+
+What the tests pin down:
+
+- **Data and model.** The NASA table file against its digest, interpolation against SciPy,
+  control-surface sign conventions, mirror symmetry of the morphing increments, and mass
+  properties against numbers in the paper.
+- **Physics identities.** Power balance of the rigid body (translational and rotational), Euler
+  rates against the rotation matrix, trim as an equilibrium of the RK4 integrator.
+- **Derivatives.** `jax.jacfwd`, `jax.jacrev` and central differences agree on the full state
+  Jacobian; `jax.grad` through RK4 steps, through `trim`, and through the closed-loop simulator
+  against finite differences; the linearization at trim against one-sided differences.
+- **Transforms and precision.** `jit` and `vmap` against eager loops; the model evaluated in
+  float32 (with double precision off) against float64.
+- **Closed loop.** Every design point stable for every lateral design, the LMI certificate, the
+  coupled longitudinal + lateral linearization of the nonlinear loop, bank-step tracking and
+  upset recovery at the corners of the envelope, fast morphing, and a committed learned policy.
+- **Learning and audit.** GAE against a reference loop, PPO and diff-sim updates, the Lyapunov
+  projection, the linear audit, determinism, and this README's snippet.
 
 ## Design notes
 
