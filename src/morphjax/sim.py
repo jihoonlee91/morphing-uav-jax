@@ -69,6 +69,7 @@ def departed(xw: jnp.ndarray) -> jnp.ndarray:
 
 
 def initial_carry(plant: Plant, scen: Scenario) -> Carry:
+    """Trimmed, wings-level start with the trim command filling the delay buffer."""
     tp = trim(plant, scen.v_kt, scen.h, scen.eta_s_cmd[0])
     buf = jnp.broadcast_to(tp.cmd, (MAX_DELAY + 1, tp.cmd.shape[0]))
     return Carry(wind_to_body(tp.xw), jnp.zeros(3), buf, jnp.asarray(False), scen.key)
@@ -110,14 +111,33 @@ def closed_loop_step(
 
 
 def measure(carry: Carry, scen: Scenario) -> tuple[jnp.ndarray, jnp.ndarray]:
+    """Noisy wind-axis measurement of the current state, and the advanced PRNG key."""
     key, sub = jax.random.split(carry.key)
     xw = body_to_wind(carry.x)
     noisy = xw + scen.noise * NOISE_STD * jax.random.normal(sub, xw.shape)
     return noisy, key
 
 
-def rollout(plant: Plant, lon: Schedule, lateral: LateralFn, scen: Scenario) -> Trajectory:
-    """Simulate one scenario for ``len(scen.phi_cmd)`` steps."""
+def rollout(
+    plant: Plant,
+    lon: Schedule,
+    lateral: LateralFn,
+    scen: Scenario,
+    initial: Carry | None = None,
+) -> Trajectory:
+    """Simulate one scenario for ``len(scen.phi_cmd)`` steps.
+
+    Args:
+        plant: aircraft model.
+        lon: schedule of the shared longitudinal hold.
+        lateral: lateral law ``(xw_meas, phi_cmd, integ_phi) -> [da, dr, eta_a]``.
+        scen: the scenario (unbatched; ``jax.vmap`` this function for batches).
+        initial: starting state; defaults to :func:`initial_carry`, i.e. trimmed,
+            wings-level flight at the scenario's airspeed, altitude and span.
+
+    Returns:
+        The trajectory, sampled before each control update.
+    """
 
     def body(carry: Carry, inputs):
         phi_cmd, eta_s_cmd = inputs
@@ -127,7 +147,6 @@ def rollout(plant: Plant, lon: Schedule, lateral: LateralFn, scen: Scenario) -> 
         new, cmd = closed_loop_step(plant, lon, carry, lat_cmd, phi_cmd, eta_s_cmd, scen, xw_meas)
         return new, (body_to_wind(carry.x), cmd, carry.failed)
 
-    _, (xw, cmd, failed) = jax.lax.scan(
-        body, initial_carry(plant, scen), (scen.phi_cmd, scen.eta_s_cmd)
-    )
+    carry0 = initial_carry(plant, scen) if initial is None else initial
+    _, (xw, cmd, failed) = jax.lax.scan(body, carry0, (scen.phi_cmd, scen.eta_s_cmd))
     return Trajectory(xw, cmd, failed)
