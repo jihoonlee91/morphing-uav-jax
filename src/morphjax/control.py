@@ -16,7 +16,7 @@ from morphjax.airframe import KT_TO_FPS, G
 from morphjax.data import Table
 from morphjax.design import DesignGrid
 from morphjax.dynamics import Cmd, W
-from morphjax.interp import interp
+from morphjax.interp import clip, interp
 from morphjax.trim import true_to_synthetic
 
 
@@ -41,8 +41,10 @@ def scheduling_point(xw: jnp.ndarray, sched: Schedule) -> tuple[jnp.ndarray, ...
     """``(V_syn, h, eta_s)`` of the current state, clipped to the design grid."""
     v_kt = xw[W.V] / KT_TO_FPS
     h = xw[W.H]
-    rho = (true_to_synthetic(v_kt, jnp.clip(h, 0.0, 25000.0)), h, xw[W.ETA_S])
-    return tuple(jnp.clip(r, g[0], g[-1]) for r, g in zip(rho, sched.trim_x.grids, strict=True))
+    rho = (true_to_synthetic(v_kt, clip(h, 0.0, 25000.0)), h, xw[W.ETA_S])
+    # interp.clip, not jnp.clip: the span sits exactly on a grid edge whenever
+    # the wing is fully extended or retracted, where jnp.clip's gradient is 0.5.
+    return tuple(clip(r, g[0], g[-1]) for r, g in zip(rho, sched.trim_x.grids, strict=True))
 
 
 def turn_rates(xw: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray]:

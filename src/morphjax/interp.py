@@ -17,6 +17,17 @@ from morphjax.data import Table
 Extrap = Literal["linear", "clip"]
 
 
+def clip(x: jnp.ndarray, lo, hi) -> jnp.ndarray:
+    """``jnp.clip`` with derivative 1 (not 0.5) exactly at the bounds.
+
+    ``jnp.clip`` splits ties between its max/min branches, so its gradient is
+    0.5 when ``x`` sits on a bound. Trim points and grid edges sit on bounds
+    by construction (zero sideslip and rates, ``eta_s`` = 0 or -25), and the
+    halved slope would silently corrupt Jacobians there.
+    """
+    return jnp.where(x < lo, lo, jnp.where(x > hi, hi, x))
+
+
 def _bracket(grid: jnp.ndarray, x: jnp.ndarray, extrap: Extrap) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Lower cell index and fractional position of ``x`` in ``grid``."""
     n = grid.shape[0]
@@ -26,7 +37,7 @@ def _bracket(grid: jnp.ndarray, x: jnp.ndarray, extrap: Extrap) -> tuple[jnp.nda
     if extrap == "clip":
         # Not jnp.clip: its gradient is 0.5 at the bounds (max/min split ties),
         # which would halve every derivative at a breakpoint such as p = 0.
-        t = jnp.where(t < 0.0, 0.0, jnp.where(t > 1.0, 1.0, t))
+        t = clip(t, 0.0, 1.0)
     return i, t
 
 
