@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Oldest supported and current. Lint, type check and the evaluation
+        # Oldest supported and current. Lint, type check, the quickstart and the evaluation
         # smoke test run once (on 3.13); the test suite runs on both.
         python: ["3.11", "3.13"]
     steps:
@@ -45,6 +45,10 @@ jobs:
 
       - name: Tests
         run: uv run pytest
+
+      - name: Quickstart example (must finish within 2 min)
+        if: matrix.python == '3.13'
+        run: timeout 120 uv run python examples/quickstart.py
 
       - name: Evaluation smoke test
         if: matrix.python == '3.13'
