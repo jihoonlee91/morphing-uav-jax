@@ -114,7 +114,11 @@ def make_projected_residual_lateral(lon: Schedule, params: Params, base: Schedul
 
 
 def make_safe_residual_lateral(lon: Schedule, params: Params, base: Schedule, f: SafetyFilter):
-    """LPV law + residual policy, projected with the interpolation-error margin."""
+    """LPV law + residual policy, projected with the interpolation-error margin.
+
+    Same construction as :func:`make_projected_residual_lateral`; the margin is
+    carried by ``f`` (see :func:`estimate_margin`), so pass a margined filter.
+    """
     return make_policy_lateral(lon, params, base, residual_filter=partial(project, f))
 
 

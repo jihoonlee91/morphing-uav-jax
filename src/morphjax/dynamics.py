@@ -67,6 +67,8 @@ class Uncertainty(NamedTuple):
 
 
 class Plant(NamedTuple):
+    """The aircraft: aerodynamic tables plus constant airframe data (a JAX pytree)."""
+
     aero: AeroModel
     airframe: Airframe = Airframe()
 
@@ -76,16 +78,22 @@ def engine_thrust(throttle: jnp.ndarray, h: jnp.ndarray) -> jnp.ndarray:
     return jnp.interp(jnp.clip(throttle, 0.0, 100.0), _HANDLE, _THRUST) * pressure_ratio(h)
 
 
-def morph_commands(eta_s: jnp.ndarray, eta_a: jnp.ndarray, saturate: bool = True):
-    """Left/right span commands from symmetric/asymmetric parts, Eqs. (22)-(23)."""
+def morph_commands(
+    eta_s: jnp.ndarray, eta_a: jnp.ndarray, saturate: bool = True
+) -> tuple[jnp.ndarray, jnp.ndarray]:
+    """Left/right span commands (%) from symmetric/asymmetric parts, Eqs. (22)-(23).
+
+    ``eta_l = eta_s + eta_a`` and ``eta_r = eta_s - eta_a``, each limited to
+    ``[-25, 0]`` (fully retracted to fully extended) when ``saturate``.
+    """
     eta_l, eta_r = eta_s + eta_a, eta_s - eta_a
     if saturate:
         eta_l, eta_r = jnp.clip(eta_l, -25.0, 0.0), jnp.clip(eta_r, -25.0, 0.0)
     return eta_l, eta_r
 
 
-def air_data(x: jnp.ndarray):
-    """True airspeed (ft/s), angle of attack and sideslip (rad)."""
+def air_data(x: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+    """True airspeed (ft/s), angle of attack and sideslip (rad) of a body-axis state."""
     u, v, w = x[Ix.U], x[Ix.V], x[Ix.W]
     vt = jnp.sqrt(u * u + v * v + w * w)
     alpha = jnp.arctan2(w, u)
@@ -93,7 +101,8 @@ def air_data(x: jnp.ndarray):
     return vt, alpha, beta
 
 
-def dcm_body_to_ned(phi, theta, psi) -> jnp.ndarray:
+def dcm_body_to_ned(phi: jnp.ndarray, theta: jnp.ndarray, psi: jnp.ndarray) -> jnp.ndarray:
+    """Rotation matrix from body to North-East-Down axes (3-2-1 Euler angles, rad)."""
     cf, sf = jnp.cos(phi), jnp.sin(phi)
     ct, st = jnp.cos(theta), jnp.sin(theta)
     cp, sp = jnp.cos(psi), jnp.sin(psi)
@@ -106,8 +115,16 @@ def dcm_body_to_ned(phi, theta, psi) -> jnp.ndarray:
     )
 
 
-def forces_moments(plant: Plant, x: jnp.ndarray, unc: Uncertainty = Uncertainty()):
-    """Body-axis force (lbf) and moment about the CG (lbf ft), plus mass data."""
+def forces_moments(
+    plant: Plant, x: jnp.ndarray, unc: Uncertainty = Uncertainty()
+) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+    """Non-gravitational forces and moments on the aircraft in state ``x``.
+
+    Returns ``(force, moment, mass, inertia)``: the aerodynamic plus thrust
+    force in body axes (lbf), its moment about the current CG (lbf ft), the
+    mass (slug), and the inertia matrix about the CG (slug ft^2) for the
+    current wing shape.
+    """
     af = plant.airframe
     vt, alpha, beta = air_data(x)
     pqr = x[Ix.P : Ix.R + 1]
@@ -136,7 +153,11 @@ def forces_moments(plant: Plant, x: jnp.ndarray, unc: Uncertainty = Uncertainty(
 
 
 def actuator_rates(x: jnp.ndarray, cmd: jnp.ndarray, saturate: bool = True) -> jnp.ndarray:
-    """Time derivatives of the six actuator states."""
+    """Time derivatives of the six actuator states (first-order lags).
+
+    With ``saturate`` the commands are first limited to the surface, span and
+    throttle ranges; the design model (:func:`wind_derivative`) skips that.
+    """
     surf_cmd = cmd[Cmd.DE : Cmd.DR + 1]
     if saturate:
         surf_cmd = jnp.clip(surf_cmd, SURFACE_LIMITS[:, 0], SURFACE_LIMITS[:, 1])
@@ -158,7 +179,15 @@ def state_derivative(
     unc: Uncertainty = Uncertainty(),
     saturate: bool = True,
 ) -> jnp.ndarray:
-    """``dx/dt`` of the nonlinear model, Eqs. (1)-(14) of the paper."""
+    """``dx/dt`` of the nonlinear model, Eqs. (1)-(14) of the paper.
+
+    Args:
+        plant: aircraft model.
+        x: body-axis state (18), layout in :class:`Ix`.
+        cmd: actuator commands (6), layout in :class:`Cmd`.
+        unc: multiplicative model errors (nominal by default).
+        saturate: limit the commands to the actuator ranges.
+    """
     force, moment, m, J = forces_moments(plant, x, unc)
     u, v, w, p, q, r, phi, theta, psi = x[:9]
     sf, cf, st, ct = jnp.sin(phi), jnp.cos(phi), jnp.sin(theta), jnp.cos(theta)
@@ -182,8 +211,14 @@ def state_derivative(
     )
 
 
-def rk4_step(plant: Plant, x, cmd, dt: float, unc: Uncertainty = Uncertainty()) -> jnp.ndarray:
-    """One fixed-step RK4 update with zero-order-hold commands."""
+def rk4_step(
+    plant: Plant,
+    x: jnp.ndarray,
+    cmd: jnp.ndarray,
+    dt: float,
+    unc: Uncertainty = Uncertainty(),
+) -> jnp.ndarray:
+    """One fixed-step RK4 update of the body-axis state with zero-order-hold commands."""
 
     def f(s):
         return state_derivative(plant, s, cmd, unc)
@@ -202,6 +237,7 @@ def rk4_step(plant: Plant, x, cmd, dt: float, unc: Uncertainty = Uncertainty()) 
 
 
 def body_to_wind(x: jnp.ndarray) -> jnp.ndarray:
+    """Body-axis state (layout :class:`Ix`) to wind-axis state (layout :class:`W`)."""
     vt, alpha, beta = air_data(x)
     eta_s = 0.5 * (x[Ix.ETA_L] + x[Ix.ETA_R])
     eta_a = 0.5 * (x[Ix.ETA_L] - x[Ix.ETA_R])
@@ -211,6 +247,7 @@ def body_to_wind(x: jnp.ndarray) -> jnp.ndarray:
 
 
 def wind_to_body(xw: jnp.ndarray) -> jnp.ndarray:
+    """Inverse of :func:`body_to_wind`."""
     vt, alpha, beta = xw[0], xw[1], xw[2]
     uvw = vt * jnp.array(
         [jnp.cos(alpha) * jnp.cos(beta), jnp.sin(beta), jnp.sin(alpha) * jnp.cos(beta)]

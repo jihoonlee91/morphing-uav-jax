@@ -11,10 +11,12 @@ EXPONENT = 5.2559  # g / (R * lapse)
 
 
 def temperature_ratio(h: jnp.ndarray) -> jnp.ndarray:
+    """``T / T0`` at altitude ``h`` (ft)."""
     return 1.0 - LAPSE * h / T0
 
 
 def pressure_ratio(h: jnp.ndarray) -> jnp.ndarray:
+    """``p / p0`` at altitude ``h`` (ft)."""
     return temperature_ratio(h) ** EXPONENT
 
 

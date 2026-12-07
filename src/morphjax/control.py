@@ -28,6 +28,7 @@ class Schedule(NamedTuple):
 
 
 def make_schedule(grid: DesignGrid, k_lon: np.ndarray, k_lat: np.ndarray) -> Schedule:
+    """Interpolation tables of the trim and of the gains ``(..., 2, 9)`` and ``(..., 3, 8)``."""
     grids = (jnp.asarray(grid.v_syn), jnp.asarray(grid.alt), jnp.asarray(grid.eta_s))
     shp = grid.residual.shape
 
@@ -54,8 +55,19 @@ def turn_rates(xw: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray]:
     return psi_dot * jnp.sin(phi) * jnp.cos(theta), psi_dot * jnp.cos(phi) * jnp.cos(theta)
 
 
-def longitudinal_law(sched: Schedule, xw, v_cmd, h_cmd, integ_v, integ_h):
-    """Shared airspeed/altitude hold: returns ``(elevator, throttle)`` commands."""
+def longitudinal_law(
+    sched: Schedule,
+    xw: jnp.ndarray,
+    v_cmd: jnp.ndarray,
+    h_cmd: jnp.ndarray,
+    integ_v: jnp.ndarray,
+    integ_h: jnp.ndarray,
+) -> jnp.ndarray:
+    """Shared airspeed/altitude hold: returns ``(elevator, throttle)`` commands.
+
+    ``v_cmd`` is in ft/s and ``h_cmd`` in ft; ``integ_v`` and ``integ_h`` are
+    the integrals of the airspeed and altitude errors.
+    """
     rho = scheduling_point(xw, sched)
     xt, ut = interp(sched.trim_x, *rho), interp(sched.trim_u, *rho)
     k = interp(sched.k_lon, *rho).reshape(2, 9)
@@ -76,8 +88,15 @@ def longitudinal_law(sched: Schedule, xw, v_cmd, h_cmd, integ_v, integ_h):
     return jnp.array([ut[Cmd.DE], ut[Cmd.THR]]) + k @ dx
 
 
-def lateral_error_state(sched: Schedule, xw, phi_cmd, integ_phi):
-    """Deviation state of the lateral design model and the trim command."""
+def lateral_error_state(
+    sched: Schedule, xw: jnp.ndarray, phi_cmd: jnp.ndarray, integ_phi: jnp.ndarray
+) -> tuple[jnp.ndarray, jnp.ndarray, tuple[jnp.ndarray, ...]]:
+    """Deviation state of the lateral design model, the trim command, and ``rho``.
+
+    The deviation is ``[beta, p, r - r_turn, phi - phi_cmd, da, dr, eta_a,
+    integ_phi]`` relative to the scheduled trim, with ``r_turn`` the yaw rate
+    of a coordinated turn at the current bank angle.
+    """
     rho = scheduling_point(xw, sched)
     xt, ut = interp(sched.trim_x, *rho), interp(sched.trim_u, *rho)
     _, r_turn = turn_rates(xw)
@@ -96,8 +115,14 @@ def lateral_error_state(sched: Schedule, xw, phi_cmd, integ_phi):
     return dx, jnp.array([ut[Cmd.DA], ut[Cmd.DR], 0.0]), rho
 
 
-def lateral_law(sched: Schedule, xw, phi_cmd, integ_phi):
-    """Scheduled state feedback: returns ``(aileron, rudder, eta_a)`` commands."""
+def lateral_law(
+    sched: Schedule, xw: jnp.ndarray, phi_cmd: jnp.ndarray, integ_phi: jnp.ndarray
+) -> jnp.ndarray:
+    """Scheduled state feedback: returns ``(aileron, rudder, eta_a)`` commands.
+
+    This is the model-based :data:`morphjax.sim.LateralFn`; bind a schedule
+    with ``lambda x, p, i: lateral_law(sched, x, p, i)``.
+    """
     dx, u0, rho = lateral_error_state(sched, xw, phi_cmd, integ_phi)
     k = interp(sched.k_lat, *rho).reshape(3, 8)
     return u0 + k @ dx
