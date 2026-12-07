@@ -16,14 +16,18 @@ from __future__ import annotations
 from typing import NamedTuple
 
 import jax.numpy as jnp
+import numpy as np
 
 from morphjax.data import AeroTables, Table
 from morphjax.interp import interp, slice_table
 
+# Module constants are NumPy arrays, not JAX arrays: JAX arrays created at
+# import would be pinned to float64/int64 and warn (and upcast) if the model is
+# evaluated with double precision disabled.
 # Mirror image of a coefficient vector across the plane of symmetry.
-MIRROR = jnp.array([1.0, -1.0, 1.0, -1.0, 1.0, -1.0])
-LON = jnp.array([0, 2, 4])  # CX CZ Cm
-LAT = jnp.array([1, 3, 5])  # CY Cl Cn
+MIRROR = np.array([1.0, -1.0, 1.0, -1.0, 1.0, -1.0])
+LON = slice(0, 6, 2)  # CX CZ Cm
+LAT = slice(1, 6, 2)  # CY Cl Cn
 
 
 class AeroModel(NamedTuple):

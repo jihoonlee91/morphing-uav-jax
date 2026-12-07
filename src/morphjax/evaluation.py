@@ -27,6 +27,7 @@ class Metrics(NamedTuple):
 
 
 def scenario_metrics(traj: Trajectory, scen: Scenario) -> Metrics:
+    """Per-scenario metrics of a (batched) trajectory and its scenarios."""
     xw = np.asarray(traj.xw)
     failed = np.asarray(traj.failed).any(axis=-1)
     e_phi = np.rad2deg(xw[..., W.PHI] - np.asarray(scen.phi_cmd))
@@ -37,7 +38,7 @@ def scenario_metrics(traj: Trajectory, scen: Scenario) -> Metrics:
         roll_rmse_deg=np.where(failed, np.nan, rmse),
         max_beta_deg=np.rad2deg(np.abs(xw[..., W.BETA])).max(axis=-1),
         max_alt_dev_ft=np.abs(xw[..., W.H] - np.asarray(scen.h)[..., None]).max(axis=-1),
-        rms_aileron_deg=np.sqrt(np.mean(cmd[..., 1] ** 2, axis=-1)),
+        rms_aileron_deg=np.sqrt(np.mean(cmd[..., Cmd.DA] ** 2, axis=-1)),
         rms_eta_a=np.sqrt(np.mean(xw[..., W.ETA_A] ** 2, axis=-1)),
         cmd_activity=command_activity(cmd),
     )
@@ -72,6 +73,7 @@ def bootstrap_ci(x: np.ndarray, stat=np.mean, n: int = 2000, seed: int = 0, leve
 
 
 def summarize(m: Metrics) -> dict[str, Any]:
+    """Success rate and RMS error with bootstrap CIs; other metrics over successful runs."""
     rmse, lo, hi = bootstrap_ci(m.roll_rmse_deg)
     succ, slo, shi = bootstrap_ci((~m.failed).astype(float))
     ok = ~m.failed
@@ -92,4 +94,5 @@ def summarize(m: Metrics) -> dict[str, Any]:
 
 
 def stack_scenarios(scenarios: list[Scenario]) -> Scenario:
+    """Stack unbatched scenarios into one batched :class:`~morphjax.sim.Scenario`."""
     return jax.tree_util.tree_map(lambda *x: jnp.stack(x), *scenarios)

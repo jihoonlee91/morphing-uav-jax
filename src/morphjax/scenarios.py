@@ -84,6 +84,19 @@ def sample_scenario(
     delay: int = 0,
     noise: float = 0.0,
 ) -> Scenario:
+    """Draw one random scenario of ``steps`` control intervals (50 Hz).
+
+    Args:
+        key: PRNG key; the same key gives the same scenario.
+        steps: number of control steps.
+        morph_rate: symmetric-span command rate limit, %/s (0 = frozen shape,
+            ``inf`` = steps).
+        v_syn, alt: ranges of the synthetic airspeed (kt) and altitude (ft).
+        morph_aero, inertia, aileron_effect: ranges of the multiplicative
+            model errors (1 = nominal).
+        delay: command transport delay, control steps (at most ``MAX_DELAY``).
+        noise: sensor-noise multiplier on ``morphjax.sim.NOISE_STD``.
+    """
     ks = jax.random.split(key, 8)
     h = jax.random.uniform(ks[0], minval=alt[0], maxval=alt[1])
     vs = jax.random.uniform(ks[1], minval=v_syn[0], maxval=v_syn[1])
@@ -95,7 +108,7 @@ def sample_scenario(
         v_kt=synthetic_to_true(vs, h),
         h=h,
         phi_cmd=roll_reference(ks[2], steps),
-        eta_s_cmd=morph_schedule(ks[3], steps, jnp.asarray(morph_rate, dtype=jnp.float64)),
+        eta_s_cmd=morph_schedule(ks[3], steps, jnp.asarray(morph_rate, dtype=float)),
         morph_aero=u(ks[4], morph_aero),
         inertia=u(ks[5], inertia),
         aileron_effect=u(ks[6], aileron_effect),

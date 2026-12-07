@@ -206,6 +206,7 @@ def max_stable_delay(grid: DesignGrid, gains: np.ndarray, dt: float, max_steps: 
 
 
 def longitudinal_gains(grid: DesignGrid) -> np.ndarray:
+    """Pointwise LQR gains ``(..., 2, 9)`` of the shared airspeed/altitude hold."""
     out = np.zeros((*grid.residual.shape, 2, 9))
     for idx in _grid_iter(grid.residual.shape):
         a, b = longitudinal_model(grid.A[idx], grid.B[idx])
@@ -214,6 +215,7 @@ def longitudinal_gains(grid: DesignGrid) -> np.ndarray:
 
 
 def lateral_gains_gs(grid: DesignGrid, weights: LatWeights | None = None) -> np.ndarray:
+    """Pointwise lateral LQR gains ``(..., 3, 8)``, interpolated online (gain scheduling)."""
     xs, us = (weights or LatWeights()).scales()
     out = np.zeros((*grid.residual.shape, 3, 8))
     for idx in _grid_iter(grid.residual.shape):
@@ -223,6 +225,7 @@ def lateral_gains_gs(grid: DesignGrid, weights: LatWeights | None = None) -> np.
 
 
 def nominal_index(grid: DesignGrid) -> tuple[int, int, int]:
+    """Grid index closest to the nominal point (90 kt, 5,000 ft, -12.5 %)."""
     return (
         int(np.argmin(np.abs(grid.v_syn - NOMINAL[0]))),
         int(np.argmin(np.abs(grid.alt - NOMINAL[1]))),
