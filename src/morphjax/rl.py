@@ -251,7 +251,7 @@ def collect(
 def gae(batch: Batch, last_val, gamma: float, lam: float):
     """Generalized advantage estimation over a time-major batch."""
     next_val = jnp.concatenate([batch.val[1:], last_val[None]], axis=0)
-    next_nonterm = 1.0 - batch.term.astype(jnp.float64)
+    next_nonterm = 1.0 - batch.term.astype(batch.rew.dtype)
     delta = batch.rew + gamma * next_val * next_nonterm - batch.val
 
     def back(adv, inp):
@@ -300,7 +300,7 @@ def make_train(
         adv, ret = gae(batch, last_val, cfg.gamma, cfg.lam)
         flat = jax.tree_util.tree_map(
             lambda x: x.reshape(-1, *x.shape[2:]),
-            (batch.obs, batch.act, batch.logp, adv, ret, batch.valid.astype(jnp.float64)),
+            (batch.obs, batch.act, batch.logp, adv, ret, batch.valid.astype(adv.dtype)),
         )
         n = flat[0].shape[0]
         mb = n // cfg.minibatches
@@ -321,7 +321,7 @@ def make_train(
         (params, opt_state), aux = jax.lax.scan(
             epoch, (params, opt_state), jax.random.split(k_perm, cfg.epochs)
         )
-        valid = batch.valid.astype(jnp.float64)
+        valid = batch.valid.astype(batch.rew.dtype)
         stats = {
             "return": jnp.mean(jnp.sum(batch.rew * valid, axis=0)),
             "survival": 1.0 - jnp.mean(jnp.any(batch.term, axis=0)),

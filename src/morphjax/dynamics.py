@@ -20,6 +20,7 @@ from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from morphjax.aero import AeroModel, coefficients
 from morphjax.airframe import DEG, Airframe, G, mass_properties
@@ -46,13 +47,12 @@ class Cmd:
 OMEGA_SURFACE = 2 * jnp.pi * 5.0
 OMEGA_MORPH = 2 * jnp.pi * 0.5
 TAU_ENGINE = 0.5
-SURFACE_LIMITS = jnp.array([[-30.0, 20.0], [-30.0, 30.0], [-30.0, 30.0]])
+SURFACE_LIMITS = np.array([[-30.0, 20.0], [-30.0, 30.0], [-30.0, 30.0]])
 
 # JetCat P70 static map from AC_calcparams_T2.m: handle % -> thrust per engine (lbf).
-_HANDLE = jnp.array(
-    [0.0, 6, 12, 19, 24, 30, 33, 37, 42, 48, 54.5, 60, 66, 72, 84, 100], dtype=jnp.float64
-)
-_THRUST = jnp.array(
+# (NumPy, not JAX, so the constants follow the precision of the inputs.)
+_HANDLE = np.array([0.0, 6, 12, 19, 24, 30, 33, 37, 42, 48, 54.5, 60, 66, 72, 84, 100])
+_THRUST = np.array(
     [0.8776, 1.2515, 1.7358, 2.4243, 2.9855, 3.7211, 4.1103, 4.6478,
      5.3449, 6.2119, 7.1828, 8.0279, 8.9759, 9.9562, 12.0519, 15.3152]
 )  # fmt: skip

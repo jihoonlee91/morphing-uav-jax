@@ -95,7 +95,7 @@ def sample_scenario(
         v_kt=synthetic_to_true(vs, h),
         h=h,
         phi_cmd=roll_reference(ks[2], steps),
-        eta_s_cmd=morph_schedule(ks[3], steps, jnp.asarray(morph_rate, dtype=jnp.float64)),
+        eta_s_cmd=morph_schedule(ks[3], steps, jnp.asarray(morph_rate, dtype=float)),
         morph_aero=u(ks[4], morph_aero),
         inertia=u(ks[5], inertia),
         aileron_effect=u(ks[6], aileron_effect),
