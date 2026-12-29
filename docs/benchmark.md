@@ -70,7 +70,8 @@ delay numbers are therefore not comparable with the ones here.
 A controller is a JAX function without internal state,
 `(xw_meas, phi_cmd, integ_phi) -> [aileron deg, rudder deg, eta_a %]`. It gets the measured
 18-state vector (indices in `morphjax.dynamics.W`), the bank command (rad), and the integral of
-the bank error (rad s). Expose a factory that takes the `Setup` and returns it:
+the bank error (rad s). Positive aileron rolls toward positive bank. Expose a factory that takes
+the `Setup` and returns the function:
 
 ```python
 # mypackage/control.py
@@ -80,7 +81,7 @@ from morphjax.dynamics import W
 
 def make(setup):
     def lateral(xw, phi_cmd, integ_phi):
-        aileron = 40.0 * (xw[W.PHI] - phi_cmd) + 10.0 * xw[W.P]
+        aileron = 40.0 * (phi_cmd - xw[W.PHI]) - 10.0 * xw[W.P]
         return jnp.array([aileron, 0.0, 0.0])
 
     return lateral
