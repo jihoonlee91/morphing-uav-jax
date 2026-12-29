@@ -27,7 +27,8 @@ noise, command delay, and actuator failure.
 ![Stress tests](results/figures/stress_tests.png)
 
 **Contents:** [Installation](#installation) · [Quickstart](#quickstart) ·
-[Results](#results) · [Linear audit](#linear-audit-of-every-controller) ·
+[Acceptance benchmark](#acceptance-benchmark) · [Results](#results) ·
+[Linear audit](#linear-audit-of-every-controller) ·
 [Reproduce](#reproduce) · [Testing](#testing) · [Citation](#citation)
 
 ## Installation
@@ -100,6 +101,22 @@ The main entry points:
 | `rl.train`, `diffsim.train` | PPO and gradient-through-the-simulator training |
 | `verify.check_designs`, `safety.project` | Linear audit and the Lyapunov projection of learned residuals |
 
+## Acceptance benchmark
+
+`morphjax.bench` tests one controller against a fixed model-based baseline on five stress
+ladders: morphing rate, aileron effectiveness, model error, command delay, and sensor noise. It
+reports the range over which the controller never loses control and its roll error stays within a
+stated margin of the baseline's. Give it a range in advance and it answers PASS or FAIL, also as
+the exit code:
+
+```bash
+uv run python -m morphjax.bench --controller results/policies/ppo_dr_seed0.npz --claim delay=40
+```
+
+Any JAX function with the same interface can be tested. The tasks, the rule, an example, and
+what a PASS does not say are in [`docs/benchmark.md`](docs/benchmark.md). It is a first version
+(v0.1): tasks and rule may change until v1.0.
+
 ## Results
 
 The task is lateral-directional control: track random bank commands for 15 s at 70–110 kt and
@@ -129,6 +146,12 @@ each value. Per-scenario arrays are in [`results/per_scenario.npz`](results/per_
 the summaries in [`results/metrics.json`](results/metrics.json). The step morphing rate is
 stored as `null` in the sweeps. Sideslip and actuator activity are in
 [`results/results.md`](results/results.md).
+
+The delay here acts on all six commands, including the elevator and throttle of the shared
+airspeed/altitude hold. That hold was designed without delay: its frozen loop is stable at all 63
+design points with 20 ms, but unstable at 28 of them with 40 ms and at 54 with 60 ms. The results
+at 40 ms and more therefore mix the lateral design with this effect. The
+[acceptance benchmark](#acceptance-benchmark) delays the lateral commands only.
 
 **What the numbers say**
 
@@ -256,6 +279,7 @@ CPU only (20 logical cores, JAX 0.12), timed after compilation ([`results/benchm
 | **Model-based control** ([`design.py`](src/morphjax/design.py), [`control.py`](src/morphjax/control.py)) | LQR, fixed and gain-scheduled, tuned on the learners' reward under a delay-margin requirement. Guaranteed-cost LPV state feedback with a common Lyapunov matrix, solved as LMIs with CVXPY/Clarabel and re-verified after the solve. |
 | **Learning** ([`rl.py`](src/morphjax/rl.py), [`diffsim.py`](src/morphjax/diffsim.py), [`safety.py`](src/morphjax/safety.py)) | PPO from scratch in JAX (no RL library) and gradient-based policy optimization through the simulator. Both use the same network and interface. Residual policies on top of the LPV law, with an optional Lyapunov projection. |
 | **Evaluation and audit** ([`evaluation.py`](src/morphjax/evaluation.py), [`verify.py`](src/morphjax/verify.py)) | Paired scenarios, bootstrap intervals, stress sweeps, and an actuator-activity metric, so chattering cannot hide behind a good RMS error. Linear checks of every controller, including linearized policies. |
+| **Acceptance benchmark** ([`bench.py`](src/morphjax/bench.py), [`docs/benchmark.md`](docs/benchmark.md)) | Stress ladders, a fixed baseline, a margin rule with a bootstrap bound, and a pass/fail report for stated claims. |
 | **Tests** ([`tests/`](tests)) | See [Testing](#testing). CI runs the tests on Python 3.11 and 3.13, plus ruff, pyright, the quickstart, and an evaluation smoke test. |
 
 ## Reproduce
@@ -307,6 +331,8 @@ What the tests pin down:
   upset recovery at the corners of the envelope, fast morphing, and a committed learned policy.
 - **Learning and audit.** GAE against a reference loop, PPO and diff-sim updates, the Lyapunov
   projection, the linear audit, determinism, and this README's snippet.
+- **Acceptance benchmark.** The margin rule on synthetic data, claims and tested ranges, the
+  baseline against itself, rejection of an uncontrolled aircraft, and the command line.
 
 ## Design notes
 
@@ -362,10 +388,11 @@ Morphing is quasi-static, as in the paper.
 
 ```
 src/morphjax/   data interp aero airframe atmosphere dynamics trim design control sim
-                scenarios rl diffsim safety evaluation verify pipeline
+                scenarios rl diffsim safety evaluation verify pipeline bench
 scripts/        tune_lqr train_policy evaluate verify_designs grad_horizon benchmark
                 make_figures figures
 examples/       quickstart.py
+docs/           benchmark.md
 tests/          unit tests by module, plus the README snippet
 results/        metrics.json per_scenario.npz results.md verification.json lqr_weights.json
                 benchmark.json grad_horizon.json figures/ (PNG + PDF) policies/

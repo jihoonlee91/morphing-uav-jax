@@ -71,6 +71,10 @@ class Plant(NamedTuple):
 
     aero: AeroModel
     airframe: Airframe = Airframe()
+    # Which commands a scenario's transport delay acts on. False: all six. True: only the
+    # lateral ones (aileron, rudder, asymmetric span), as in morphjax.bench. Keep it a
+    # Python bool: it is read while tracing.
+    lateral_delay_only: bool = False
 
 
 def engine_thrust(throttle: jnp.ndarray, h: jnp.ndarray) -> jnp.ndarray:

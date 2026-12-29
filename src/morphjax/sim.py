@@ -12,6 +12,7 @@ from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from morphjax.airframe import DEG, KT_TO_FPS
 from morphjax.control import Schedule, longitudinal_law
@@ -75,6 +76,17 @@ def initial_carry(plant: Plant, scen: Scenario) -> Carry:
     return Carry(wind_to_body(tp.xw), jnp.zeros(3), buf, jnp.asarray(False), scen.key)
 
 
+UNDELAYED = np.array([Cmd.DE, Cmd.THR, Cmd.ETA_S])  # if plant.lateral_delay_only
+
+
+def delayed_command(plant: Plant, buf: jnp.ndarray, delay: jnp.ndarray) -> jnp.ndarray:
+    """The command acting on the plant: ``delay`` samples old (``buf[0]`` is the newest)."""
+    applied = buf[jnp.clip(delay, 0, MAX_DELAY)]
+    if plant.lateral_delay_only:
+        applied = applied.at[UNDELAYED].set(buf[0][UNDELAYED])
+    return applied
+
+
 def closed_loop_step(
     plant: Plant,
     lon: Schedule,
@@ -93,7 +105,7 @@ def closed_loop_step(
     cmd = cmd.at[Cmd.ETA_S].set(eta_s_cmd)
 
     buf = jnp.roll(carry.buf, 1, axis=0).at[0].set(cmd)
-    applied = buf[jnp.clip(scen.delay, 0, MAX_DELAY)]
+    applied = delayed_command(plant, buf, scen.delay)
     unc = Uncertainty(scen.morph_aero, scen.inertia, scen.aileron_effect)
     x_next = rk4_step(plant, carry.x, applied, DT, unc)
 

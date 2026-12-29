@@ -3,6 +3,7 @@ message: "If you use this software, please cite it and the Sensors 2023 paper it
 title: "morphing-uav-jax: Differentiable span-morphing UAV model with LPV and reinforcement-learning controllers"
 type: software
 version: 0.1.0
+date-released: "2026-12-30"
 license: MIT
 authors:
   - family-names: Lee
