@@ -102,7 +102,31 @@ residual ones, which need their base law and so a factory.
 
 ## Example
 
-<!-- example -->
+This is the standard run of one committed policy, `ppo_dr_seed0.npz`, at the default margin. It
+shows what a report looks like. It is one training seed, not a ranking of methods.
+
+| Task | Tested range |
+|---|---|
+| Symmetric-morphing command rate | 0 %/s to step |
+| Remaining aileron effectiveness | 1 to 0.15 |
+| Model error, half-width | 0 to 0.4 |
+| Transport delay of the lateral commands | 0 ms to 60 ms |
+| Sensor noise, multiple of the nominal level | 0 x to 4 x |
+
+The range ends where a level is not met. For the delay task the report reads:
+
+| Level | Lost (baseline) | Roll error (baseline) | Ratio (upper bound) | Met |
+|---:|---:|---:|---:|:---:|
+| 0 ms | 0 (0) | 0.48° (1.02°) | 0.47 (0.48) | yes |
+| 20 ms | 0 (0) | 0.50° (1.03°) | 0.48 (0.49) | yes |
+| 40 ms | 0 (0) | 0.51° (1.05°) | 0.49 (0.50) | yes |
+| 60 ms | 0 (0) | 0.62° (1.07°) | 0.58 (0.61) | yes |
+| 80 ms | 0 (0) | 2.13° (1.46°) | 1.45 (1.58) | no |
+
+At 80 ms the policy still completes every run, but its roll error exceeds the margin, so the
+tested range stops at 60 ms: `--claim delay=60` holds and `--claim delay=80` does not. In the
+aileron task it stops at 0.15: with no aileron at all the policy loses control in 3 of 128 runs
+and exceeds the margin.
 
 ## What a PASS does not say
 
