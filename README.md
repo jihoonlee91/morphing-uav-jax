@@ -280,7 +280,7 @@ CPU only (20 logical cores, JAX 0.12), timed after compilation ([`results/benchm
 | **Learning** ([`rl.py`](src/morphjax/rl.py), [`diffsim.py`](src/morphjax/diffsim.py), [`safety.py`](src/morphjax/safety.py)) | PPO from scratch in JAX (no RL library) and gradient-based policy optimization through the simulator. Both use the same network and interface. Residual policies on top of the LPV law, with an optional Lyapunov projection. |
 | **Evaluation and audit** ([`evaluation.py`](src/morphjax/evaluation.py), [`verify.py`](src/morphjax/verify.py)) | Paired scenarios, bootstrap intervals, stress sweeps, and an actuator-activity metric, so chattering cannot hide behind a good RMS error. Linear checks of every controller, including linearized policies. |
 | **Acceptance benchmark** ([`bench.py`](src/morphjax/bench.py), [`docs/benchmark.md`](docs/benchmark.md)) | Stress ladders, a fixed baseline, a margin rule with a bootstrap bound, and a pass/fail report for stated claims. |
-| **Tests** ([`tests/`](tests)) | See [Testing](#testing). CI runs the tests on Python 3.11 and 3.13, plus ruff, pyright, the quickstart, and an evaluation smoke test. |
+| **Tests** ([`tests/`](tests)) | See [Testing](#testing). CI runs the tests on Python 3.11 and 3.13, plus ruff, pyright, the quickstart, an evaluation smoke test, and the acceptance benchmark on two controllers. |
 
 ## Reproduce
 
